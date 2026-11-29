@@ -28,96 +28,55 @@ function volume(entry) {
   return repsOf(entry).reduce((a, b) => a + b, 0) * (entry.weight || 1);
 }
 
-async function api(path, options = {}) {
-  const res = await fetch(`/api${path}`, {
-    headers: { "Content-Type": "application/json" },
-    credentials: "same-origin",
-    ...options,
-  });
-  if (res.status === 401) throw new Error("unauthorized");
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || "Request failed.");
-  return data;
+const STORE_KEY = "workout-log.entries.v1";
+
+function loadEntries() {
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    const data = raw ? JSON.parse(raw) : [];
+    return Array.isArray(data) ? data : [];
+  } catch {
+    return [];
+  }
 }
 
-export default function App() {
-  const [user, setUser] = useState(null);
-  const [booting, setBooting] = useState(true);
-
-  useEffect(() => {
-    api("/me")
-      .then(setUser)
-      .catch(() => setUser(null))
-      .finally(() => setBooting(false));
-  }, []);
-
-  if (booting) {
-    return <div className="boot">Loading</div>;
+function saveEntries(list) {
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify(list));
+    return true;
+  } catch {
+    return false;
   }
-
-  if (!user) {
-    return <SignIn onSignedIn={setUser} />;
-  }
-
-  return <Log user={user} onSignOut={() => setUser(null)} />;
 }
 
-function SignIn({ onSignedIn }) {
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  async function submit() {
-    setBusy(true);
-    setError("");
-    try {
-      const me = await api("/login", {
-        method: "POST",
-        body: JSON.stringify({ username, password }),
-      });
-      onSignedIn(me);
-    } catch (err) {
-      setError(err.message === "unauthorized" ? "That did not match." : err.message);
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="gate">
-      <div className="gate-card">
-        <p className="eyebrow">Home gym</p>
-        <h1 className="wordmark">Workout Log</h1>
-        <label className="field">
-          <span>Username</span>
-          <input
-            autoCapitalize="none"
-            autoCorrect="off"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && submit()}
-          />
-        </label>
-        <label className="field">
-          <span>Password</span>
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && submit()}
-          />
-        </label>
-        {error && <p className="error">{error}</p>}
-        <button className="primary" onClick={submit} disabled={busy}>
-          {busy ? "Signing in" : "Sign in"}
-        </button>
-      </div>
-    </div>
+function sortEntries(list) {
+  return [...list].sort((a, b) =>
+    a.log_date === b.log_date ? b.id - a.id : a.log_date < b.log_date ? 1 : -1
   );
 }
 
-function Log({ user, onSignOut }) {
-  const [week, setWeek] = useState("A");
+function isEntry(e) {
+  return (
+    e &&
+    typeof e.exercise_id === "string" &&
+    /^\d{4}-\d{2}-\d{2}$/.test(String(e.log_date)) &&
+    Number.isFinite(Number(e.weight))
+  );
+}
+
+export default function App() {
+  return <Log />;
+}
+
+function Log() {
+  const [week, setWeek] = useState(() => {
+    try {
+      const saved = localStorage.getItem("workout-log.week");
+      return saved && WEEKS[saved] ? saved : "A";
+    } catch {
+      return "A";
+    }
+  });
   const [dayIdx, setDayIdx] = useState(0);
   const [date, setDate] = useState(todayKey());
   const [entries, setEntries] = useState([]);
@@ -125,10 +84,18 @@ function Log({ user, onSignOut }) {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    api("/entries")
-      .then(setEntries)
-      .catch((err) => setError(err.message));
+    setEntries(sortEntries(loadEntries()));
   }, []);
+
+  function commit(next) {
+    const sorted = sortEntries(next);
+    setEntries(sorted);
+    if (!saveEntries(sorted)) {
+      setError("Could not save on this device. Check that private browsing is off.");
+    } else {
+      setError("");
+    }
+  }
 
   const day = WEEKS[week][dayIdx];
 
@@ -144,40 +111,73 @@ function Log({ user, onSignOut }) {
   }, [entries]);
 
   async function save(exercise, values) {
-    const saved = await api("/entries", {
-      method: "POST",
-      body: JSON.stringify({
-        logDate: date,
-        week,
-        dayId: day.id,
-        exerciseId: exercise.id,
-        exerciseName: exercise.name,
-        ...values,
-      }),
+    const weight = Number(values.weight);
+    const repList = values.repList
+      .map(Number)
+      .filter((n) => Number.isFinite(n) && n >= 0 && n <= 500);
+    if (!Number.isFinite(weight) || weight < 0) throw new Error("Weight needs a number.");
+    if (repList.length < 1) throw new Error("Log at least one set.");
+
+    const existing = entries.find(
+      (e) => e.exercise_id === exercise.id && e.log_date === date
+    );
+    const entry = {
+      id: existing ? existing.id : Date.now(),
+      log_date: date,
+      week,
+      day_id: day.id,
+      exercise_id: exercise.id,
+      exercise_name: exercise.name,
+      weight,
+      sets: repList.length,
+      reps: Math.max(...repList),
+      rep_list: repList,
+      note: null,
+    };
+    commit([entry, ...entries.filter((e) => e !== existing)]);
+  }
+
+  function remove(id) {
+    commit(entries.filter((e) => e.id !== id));
+  }
+
+  function exportBackup() {
+    const blob = new Blob([JSON.stringify(entries, null, 2)], {
+      type: "application/json",
     });
-    setEntries((prev) => [saved, ...prev.filter((e) => e.id !== saved.id)]);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `workout-log-${todayKey()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   }
 
-  async function remove(id) {
-    await api(`/entries/${id}`, { method: "DELETE" });
-    setEntries((prev) => prev.filter((e) => e.id !== id));
-  }
-
-  async function signOut() {
-    await api("/logout", { method: "POST" });
-    onSignOut();
+  async function importBackup(file) {
+    try {
+      const data = JSON.parse(await file.text());
+      if (!Array.isArray(data)) throw new Error();
+      const incoming = data.filter(isEntry);
+      const key = (e) => `${e.exercise_id}|${e.log_date}`;
+      const map = new Map(entries.map((e) => [key(e), e]));
+      incoming.forEach((e, i) => {
+        map.set(key(e), { ...e, id: Number(e.id) || Date.now() + i, weight: Number(e.weight) });
+      });
+      commit([...map.values()]);
+    } catch {
+      setError("That file is not a workout log backup.");
+    }
   }
 
   return (
     <div className="shell">
       <header className="top">
         <div>
-          <p className="eyebrow">{user.displayName}</p>
+          <p className="eyebrow">Home gym</p>
           <h1 className="wordmark">Workout Log</h1>
         </div>
-        <button className="ghost" onClick={signOut}>
-          Sign out
-        </button>
       </header>
 
       <nav className="tabs">
@@ -208,6 +208,9 @@ function Log({ user, onSignOut }) {
                   onClick={() => {
                     setWeek(w);
                     setDayIdx(0);
+                    try {
+                      localStorage.setItem("workout-log.week", w);
+                    } catch {}
                   }}
                 >
                   {WEEK_LABEL[w] || `Week ${w}`}
@@ -249,7 +252,12 @@ function Log({ user, onSignOut }) {
           ))}
         </>
       ) : (
-        <History entries={entries} onDelete={remove} />
+        <History
+          entries={entries}
+          onDelete={remove}
+          onExport={exportBackup}
+          onImport={importBackup}
+        />
       )}
     </div>
   );
@@ -375,7 +383,7 @@ function ExerciseCard({ exercise, date, history, onSave }) {
   );
 }
 
-function History({ entries, onDelete }) {
+function History({ entries, onDelete, onExport, onImport }) {
   const days = useMemo(() => {
     const map = new Map();
     for (const e of entries) {
@@ -385,12 +393,44 @@ function History({ entries, onDelete }) {
     return [...map.entries()];
   }, [entries]);
 
+  const backup = (
+    <div className="backup">
+      <p className="ghost-line">
+        Your log is saved on this device only. Export a backup now and then.
+      </p>
+      <div className="set-actions">
+        <button className="ghost small" onClick={onExport} disabled={!entries.length}>
+          Export backup
+        </button>
+        <label className="ghost small import">
+          Import backup
+          <input
+            type="file"
+            accept="application/json,.json"
+            hidden
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) onImport(file);
+              e.target.value = "";
+            }}
+          />
+        </label>
+      </div>
+    </div>
+  );
+
   if (days.length === 0) {
-    return <p className="empty">Nothing logged yet. Head to the session tab and put a lift in.</p>;
+    return (
+      <>
+        {backup}
+        <p className="empty">Nothing logged yet. Head to the session tab and put a lift in.</p>
+      </>
+    );
   }
 
   return (
     <div className="history">
+      {backup}
       {days.map(([date, items]) => (
         <section key={date} className="history-day">
           <h3>{prettyDate(date)}</h3>
