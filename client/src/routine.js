@@ -78,8 +78,31 @@ export const WEEKS = {
   ],
 };
 
+// Mitch's full body routine. Reverse lunge and dumbbell row reuse the
+// Week A and B ids so their history carries over.
+WEEKS.F = [
+  {
+    id: "f1",
+    label: "Full body",
+    kind: "full",
+    exercises: [
+      { id: "reverse-lunge", name: "Dumbbell reverse lunge" },
+      { id: "dumbbell-deadlift", name: "Dumbbell deadlift" },
+      { id: "pushup", name: "Pushup", bodyweight: true },
+      { id: "dumbbell-row", name: "Dumbbell row" },
+    ],
+  },
+];
+
+export const WEEK_LABEL = {
+  A: "Week A",
+  B: "Week B",
+  F: "Full body",
+};
+
 export const KIND_LABEL = {
   legs: "Legs",
   push: "Push",
   pull: "Pull",
+  full: "Full body",
 };
