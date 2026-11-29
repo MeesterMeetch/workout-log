@@ -9,3 +9,12 @@ services:
     envVars:
       - key: NODE_VERSION
         value: 22
+      - key: SESSION_SECRET
+        generateValue: true
+      # Set these yourself in the Render dashboard.
+      # APP_USERS format: mitch:yourpassword:Mitch,chelsea:herpassword:Chelsea
+      - key: APP_USERS
+        sync: false
+      # Your Neon connection string.
+      - key: DATABASE_URL
+        sync: false
