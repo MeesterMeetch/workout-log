@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { WEEKS, KIND_LABEL } from "./routine.js";
+import { WEEKS, WEEK_LABEL, KIND_LABEL } from "./routine.js";
 
 function todayKey() {
   const d = new Date();
@@ -25,7 +25,7 @@ function repsText(entry) {
 }
 
 function volume(entry) {
-  return repsOf(entry).reduce((a, b) => a + b, 0) * entry.weight;
+  return repsOf(entry).reduce((a, b) => a + b, 0) * (entry.weight || 1);
 }
 
 async function api(path, options = {}) {
@@ -201,7 +201,7 @@ function Log({ user, onSignOut }) {
         <>
           <div className="controls">
             <div className="switch">
-              {["A", "B"].map((w) => (
+              {Object.keys(WEEKS).map((w) => (
                 <button
                   key={w}
                   className={week === w ? "switch-btn on" : "switch-btn"}
@@ -210,7 +210,7 @@ function Log({ user, onSignOut }) {
                     setDayIdx(0);
                   }}
                 >
-                  Week {w}
+                  {WEEK_LABEL[w] || `Week ${w}`}
                 </button>
               ))}
             </div>
@@ -256,6 +256,8 @@ function Log({ user, onSignOut }) {
 }
 
 function ExerciseCard({ exercise, date, history, onSave }) {
+  const bw = !!exercise.bodyweight;
+  const load = (e) => (bw ? "bodyweight" : `${e.weight} lb`);
   const todayEntry = history.find((e) => e.log_date === date) || null;
   const previous = history.find((e) => e.log_date < date) || null;
 
@@ -267,7 +269,7 @@ function ExerciseCard({ exercise, date, history, onSave }) {
   useEffect(() => {
     const source = todayEntry || previous;
     setEditing(false);
-    setWeight(source ? String(source.weight) : "");
+    setWeight(bw ? "0" : source ? String(source.weight) : "");
     setReps(source ? repsOf(source).map(String) : ["12", "12", "12"]);
   }, [exercise.id, date, todayEntry?.id, previous?.id]);
 
@@ -281,7 +283,7 @@ function ExerciseCard({ exercise, date, history, onSave }) {
   async function submit() {
     setBusy(true);
     try {
-      await onSave({ weight, repList: reps.map((r) => Number(r) || 0) });
+      await onSave({ weight: bw ? 0 : weight, repList: reps.map((r) => Number(r) || 0) });
       setEditing(false);
     } finally {
       setBusy(false);
@@ -299,12 +301,13 @@ function ExerciseCard({ exercise, date, history, onSave }) {
 
       <p className="ghost-line">
         {previous
-          ? `Last time ${prettyDate(previous.log_date)}: ${previous.weight} lb, ${repsText(previous)}`
+          ? `Last time ${prettyDate(previous.log_date)}: ${load(previous)}, ${repsText(previous)}`
           : "No history yet. This one sets the baseline."}
       </p>
 
       {showForm ? (
         <div className="entry">
+          {!bw && (
           <label className="num">
             <span>Weight</span>
             <input
@@ -315,6 +318,7 @@ function ExerciseCard({ exercise, date, history, onSave }) {
               placeholder="lb"
             />
           </label>
+          )}
 
           <div className="sets">
             {reps.map((r, i) => (
@@ -355,11 +359,11 @@ function ExerciseCard({ exercise, date, history, onSave }) {
       ) : (
         <div className="logged">
           <p className="logged-line">
-            {todayEntry.weight} lb, {repsText(todayEntry)}
+            {load(todayEntry)}, {repsText(todayEntry)}
           </p>
           {volumeDelta !== null && volumeDelta !== 0 && (
             <span className={volumeDelta > 0 ? "delta up" : "delta down"}>
-              volume {volumeDelta > 0 ? "up" : "down"} {Math.abs(volumeDelta)} lb
+              volume {volumeDelta > 0 ? "up" : "down"} {Math.abs(volumeDelta)} {bw ? "reps" : "lb"}
             </span>
           )}
           <button className="ghost" onClick={() => setEditing(true)}>
@@ -394,7 +398,7 @@ function History({ entries, onDelete }) {
             <div key={e.id} className="history-row">
               <span className="history-name">{e.exercise_name}</span>
               <span className="history-nums">
-                {e.weight} lb, {repsText(e)}
+                {e.weight ? `${e.weight} lb` : "bodyweight"}, {repsText(e)}
               </span>
               <button className="ghost small" onClick={() => onDelete(e.id)}>
                 Remove
